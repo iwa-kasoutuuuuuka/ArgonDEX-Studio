@@ -25,6 +25,9 @@
     diffSelectedClassIdx: 0,
     elfArchOverride: 'AUTO',
     workerInfo: { mode: 'sync', durationMs: 0 },
+    wasmClient: null,
+    wasmOverview: null,
+    wasmDurationMs: 0,
     theme: 'dark',
     codeRenderLimit: 800,
     bgXrefToken: 0,
@@ -331,7 +334,27 @@
     const t0 = performance.now();
     setStatus(`Parsing ZIP archive & APK Signing Block (${fileName})...`);
     await yieldToUi();
+    // Kick off Rust/WASM Web Worker session in parallel when available (non-blocking)
+    let wasmPromise = null;
+    if (State.wasmClient && State.wasmClient.ready) {
+      const tWasm = performance.now();
+      wasmPromise = State.wasmClient
+        .loadApk(arrayBuffer, fileName)
+        .then((ov) => {
+          State.wasmOverview = ov;
+          State.wasmDurationMs = Math.round((performance.now() - tWasm) * 100) / 100;
+          const badge = document.getElementById('engine-badge');
+          if (badge) {
+            badge.textContent = `Engine: Rust/WASM v${State.wasmClient.version} (Worker ${State.wasmDurationMs}ms) + JS UI`;
+          }
+          return ov;
+        })
+        .catch(() => null);
+    }
     const apk = await global.ArgonZip.parseApkArchive(arrayBuffer, fileName);
+    if (wasmPromise) {
+      wasmPromise.catch(() => {});
+    }
 
     // 1. Parse resources.arsc first so resource IDs (0x7f...) resolve everywhere
     let arsc = null;
@@ -2856,6 +2879,26 @@
       const ab = await file.arrayBuffer();
       await loadAndAnalyzeInputFile(ab, file.name);
     });
+
+    // Initialize Rust/WASM Web Worker bridge asynchronously if wasm-pkg/ is present
+    if (global.ArgonWasmBridge && typeof global.ArgonWasmBridge.tryCreateClient === 'function') {
+      global.ArgonWasmBridge.tryCreateClient().then((client) => {
+        if (client) {
+          State.wasmClient = client;
+          const badge = document.getElementById('engine-badge');
+          if (badge) {
+            badge.textContent = `Engine: Rust/WASM v${client.version} (Web Worker Ready)`;
+          }
+          if (State.apk && State.apk.rawBytes) {
+            const raw = State.apk.rawBytes;
+            const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+            client.loadApk(ab, State.apk.fileName).then((ov) => {
+              State.wasmOverview = ov;
+            }).catch(() => {});
+          }
+        }
+      }).catch(() => {});
+    }
 
     // Auto-load the built-in binary Showcase APK on startup so the studio is immediately alive!
     const sampleBytes = global.ArgonSampleBuilder.generateSampleApkBuffer();

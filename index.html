@@ -128,7 +128,7 @@
       <span id="status-text">Ready. Drag &amp; drop any .apk, .dex, .arsc, .xml, or .so file anywhere into the workspace.</span>
     </div>
     <div class="status-group">
-      <span>Engine: Pure-JS Binary AXML / ARSC / Dalvik 256-Op AST / ELF64</span>
+      <span id="engine-badge">Engine: Pure-JS Binary AXML / ARSC / Dalvik 256-Op AST / ELF64</span>
       <span>100% Client-Side Offline Execution</span>
     </div>
   </footer>
@@ -159,6 +159,7 @@
   </div>
 
   <!-- CORE BINARY PARSER & DECOMPILER SCRIPTS -->
+  <script src="js/argon_wasm_bridge.js"></script>
   <script src="js/zip_engine.js"></script>
   <script src="js/axml_arsc_parser.js"></script>
   <script src="js/dex_decompiler.js"></script>

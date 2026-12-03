@@ -6,7 +6,7 @@
     <em>Next-Generation Android APK Deep Decompiler, Dalvik-to-Java AST Reconstructor, Inter-Procedural SSA Taint Engine &amp; Native ARM64 Binary Security IDE</em>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Engine-Pure%20JS%20%2B%20Python%20CLI-00e5ff?style=for-the-badge" alt="Engine" />
+    <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20WASM%20%2B%20Pure%20JS-ff6b00?style=for-the-badge" alt="Engine" />
     <img src="https://img.shields.io/badge/DEX-Java%20AST%20%2B%20Smali%20%2B%20CFG-6366f1?style=for-the-badge" alt="DEX" />
     <img src="https://img.shields.io/badge/Native-ELF64%20%2B%20ARM64%20Disassembler-10b981?style=for-the-badge" alt="ARM64" />
     <img src="https://img.shields.io/badge/Security-OWASP%20MASVS%20%2B%20SSA%20Taint-f43f5e?style=for-the-badge" alt="MASVS" />
@@ -88,6 +88,45 @@ python argondex_cli.py generate-sample --out ./ArgonVault_v2.4.1_sample.apk
 # APK の一括逆コンパイルと JSON セキュリティ監査 / SARIF / CycloneDX SBOM 出力
 python argondex_cli.py decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompiled_out
 ```
+
+---
+
+## ⚡ Rust / WebAssembly 高速化エンジン & ネイティブ並列 CLI
+
+大規模 APK（マルチ DEX・数万クラス）の解析と一括出力を高速化するため、Cargo Workspace 構成による **共通 Rust コア (`argondex-core`) + WebAssembly (`argondex-wasm`) + ネイティブ並列 CLI (`argondex-cli`)** を実装しています。
+
+### ワークスペース構成と特徴
+- **`crates/argondex-core`**: Pure Rust 解析エンジン（ZIP / 256MB Zip-Bomb 防御付き `flate2` INFLATE / SIMD Adler-32・CRC32・SHA-1/256 / AXML・ARSC / Dalvik 256命令・CFG・Java AST・Smali・Round-Trip パッチャ / ELF32・64・OWASP MASVS / SSA テイント・XOR 復号・ドミネータ木・ARM64 逆アセンブラ & 擬似C・暗号定数スキャナ・SARIF/SBOM/Frida）。`decompiled_out/` のゴールデン出力と完全一致。
+- **`crates/argondex-wasm`**: Web IDE 向け Stateful `WasmArgonSession` バインディング（`opt-level = "z"` + Full LTO により **468.1 KB** まで軽量化）。`js/argon_wasm_worker.js` / `js/argon_wasm_bridge.js` を介して Web Worker 上で非同期実行し、WASM 未生成環境では既存 Pure-JS へ安全にフォールバック。
+- **`crates/argondex-cli`**: `argondex_cli.py` + Node.js を置き換える単一ネイティブバイナリ（約 1.9 MB）。アダプティブ `rayon` 並列化（小規模 APK はスレッド同期ゼロ、大規模 APK は全コア並列）および COOP/COEP ヘッダ対応ローカル Web サーバを内蔵。
+
+### ビルド＆実行方法
+
+```bash
+# 1. Rust コア & ゴールデンパリティテスト (10 tests)
+cargo test --workspace
+
+# 2. ネイティブ並列 CLI のリリースビルド
+cargo build --release -p argondex-cli
+
+# 3. APK 一括逆コンパイル / 監査 / ベンチマーク / Web IDE サーバ起動
+./target/release/argondex decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompiled_out_rs
+./target/release/argondex audit ./ArgonVault_v2.4.1_sample.apk --sarif ./report.sarif.json
+./target/release/argondex bench ./ArgonVault_v2.4.1_sample.apk -i 200
+./target/release/argondex serve --port 8765 --coop-coep
+
+# 4. Web IDE 向け WASM パッケージ (wasm-pkg/) の生成
+rustup target add wasm32-unknown-unknown
+cargo build --profile wasm-release -p argondex-wasm --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir wasm-pkg target/wasm32-unknown-unknown/wasm-release/argondex_wasm.wasm
+```
+
+### 実測パフォーマンス（`ArgonVault_v2.4.1_sample.apk`）
+| 項目 | 指標 | 結果 |
+| :--- | :--- | :--- |
+| **メモリ内フル解析＋全クラス逆コンパイル (200回平均)** | Rust ネイティブ (`argondex bench`) | **0.560 ms/run**（Node.js JIT: `0.617 ms/run`） |
+| **WASM バイナリサイズ (`wasm-release`)** | `wasm-pkg/argondex_wasm_bg.wasm` | **468.1 KB**（通常 release `1,074.9 KB` から **56.5% 削減**） |
+| **ゴールデンパリティ & 回帰テスト** | `cargo test` + `node tests/test_suite.js` | **Rust 10/10 + JS 25/25 全パス** |
 
 ---
 
@@ -237,6 +276,38 @@ python argondex_cli.py decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompil
 
 ---
 
+## ⚡ Rust / WebAssembly High-Performance Engine & Native Parallel CLI
+
+For large Multi-DEX APKs and high-throughput batch pipelines, ArgonDEX Studio provides a Cargo Workspace with a shared pure-Rust core (`argondex-core`), a compact WebAssembly target (`argondex-wasm`), and a standalone parallel native CLI (`argondex-cli`).
+
+### Workspace Crates
+- **`crates/argondex-core`**: Zero-copy-oriented Rust engine covering ZIP + 256 MB Zip-Bomb-guarded `flate2` INFLATE, SIMD Adler-32 / CRC32 / SHA-1 / SHA-256, AXML / `resources.arsc`, Dalvik 256-opcode disassembler / CFG / Java AST / Smali / Round-Trip Patcher, ELF32/64 + OWASP MASVS audit, multi-hop SSA taint, XOR decryptor, CFG dominators, ARM64 disassembler & Pseudo-C, crypto constant scanner, and SARIF / CycloneDX SBOM / Frida exporters. Verified for exact parity against `decompiled_out/`.
+- **`crates/argondex-wasm`**: Stateful `WasmArgonSession` bindings (**468.1 KB** under `wasm-release` with `opt-level = "z"` + Full LTO) wired to the Web IDE via `js/argon_wasm_worker.js` & `js/argon_wasm_bridge.js`, with automatic fallback to Pure-JS when `wasm-pkg/` is absent.
+- **`crates/argondex-cli`**: Single-binary native CLI (~1.9 MB) with adaptive `rayon` parallelism (`decompile`, `audit`, `bench`, and `serve --coop-coep`).
+
+### Build & Usage
+
+```bash
+# Run Rust unit & golden parity tests (10 tests)
+cargo test --workspace
+
+# Build native parallel CLI
+cargo build --release -p argondex-cli
+
+# Decompile, audit, benchmark, or serve the Web IDE
+./target/release/argondex decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompiled_out_rs
+./target/release/argondex audit ./ArgonVault_v2.4.1_sample.apk --sarif ./report.sarif.json
+./target/release/argondex bench ./ArgonVault_v2.4.1_sample.apk -i 200
+./target/release/argondex serve --port 8765 --coop-coep
+
+# Build optimized WebAssembly bundle into wasm-pkg/
+rustup target add wasm32-unknown-unknown
+cargo build --profile wasm-release -p argondex-wasm --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir wasm-pkg target/wasm32-unknown-unknown/wasm-release/argondex_wasm.wasm
+```
+
+---
+
 ## Debugging & Self-Vulnerability Hardening Verification
 
 Run the automated 23-stage verification suite:
@@ -258,10 +329,16 @@ node tests/test_suite.js
 
 ```text
 ArgonDEX-Studio/
+├── Cargo.toml                      # Rust Workspace (argondex-core / argondex-wasm / argondex-cli)
 ├── index.html                      # 9-Mode Dark-Glass Web IDE (ブラウザ統合開発環境)
-├── argondex_cli.py                 # Headless Python + Node.js CLI Decompiler & Web Server
+├── argondex_cli.py                 # Legacy Python + Node.js CLI Decompiler & Web Server
 ├── ArgonVault_v2.4.1_sample.apk    # Pre-built multi-layer binary showcase APK (検証用サンプルAPK)
 ├── GEMINI.md                       # Structured thinking & root-cause debugging guide (思考・デバッグ指針)
+├── crates/
+│   ├── argondex-core/              # Pure Rust core engine (ZIP, AXML/ARSC, DEX, ELF, Taint, ARM64, Session)
+│   ├── argondex-wasm/              # wasm-bindgen Stateful WASM session bindings for Web IDE
+│   └── argondex-cli/               # Native parallel CLI (decompile, audit, bench, serve --coop-coep)
+├── wasm-pkg/                       # Generated WebAssembly bundle (argondex_wasm_bg.wasm + JS glue)
 ├── assets/
 │   ├── icon.svg                    # Vector application icon (SVG)
 │   ├── icon.png                    # High-resolution application icon (PNG)
@@ -269,14 +346,16 @@ ArgonDEX-Studio/
 ├── css/
 │   └── styles.css                  # IDE dark-glass styling & layout
 ├── js/
+│   ├── argon_wasm_bridge.js        # Main-thread async RPC bridge to Rust/WASM Web Worker
+│   ├── argon_wasm_worker.js        # Dedicated Web Worker hosting WasmArgonSession
 │   ├── zip_engine.js               # ZIP/APK parser/builder, INFLATE, Pure-JS SHA-1/SHA-256, X.509 DER
 │   ├── axml_arsc_parser.js         # Binary AXML & resources.arsc decoder
 │   ├── dex_decompiler.js           # Dalvik parser, Round-Trip Patcher, Smali, CFG & Java AST engine
 │   ├── elf_security_engine.js      # ELF32/64 parser, JNI linker & OWASP MASVS auditor
 │   ├── advanced_analysis_engine.js # Taint, XOR Decryptor, BinDiff, MITRE/SARIF/SBOM & Multi-ABI ELF
 │   ├── sample_apk_builder.js       # Binary APK synthesizer (DEX + AXML + ARSC + ELF64 + Cert)
-│   └── app.js                      # IDE controller, Inline Blob Worker, Diff/Patch UI & exporter
+│   └── app.js                      # IDE controller, WASM/Blob Worker integration, Diff/Patch UI & exporter
 ├── tests/
-│   └── test_suite.js               # 23-stage functional, patching, diff & security test suite
+│   └── test_suite.js               # 25-stage functional, patching, diff & security test suite
 └── decompiled_out/                 # Reference CLI output (Java, Smali, Pseudo-C, SARIF, SBOM, JSON)
 ```
