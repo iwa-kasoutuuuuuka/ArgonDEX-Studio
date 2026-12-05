@@ -49,11 +49,20 @@ self.onmessage = async (event) => {
       case 'decompileClass':
         result = activeSession.decompileClass(payload.dexIndex, payload.classIndex);
         break;
+      case 'decompileClassSmart':
+        result = activeSession.decompileClassSmart(payload.dexIndex, payload.classIndex, !!payload.smartDeobf);
+        break;
       case 'getMethodCfg':
         result = activeSession.getMethodCfg(payload.dexIndex, payload.classIndex, payload.methodName);
         break;
       case 'disassembleElf':
         result = activeSession.disassembleElf(payload.elfIndex);
+        break;
+      case 'disassembleElfMultiArch':
+        result = activeSession.disassembleElfMultiArch(payload.elfIndex, payload.archOverride || undefined);
+        break;
+      case 'scanRegisterNatives':
+        result = activeSession.scanRegisterNatives(payload.elfIndex);
         break;
       case 'decompileElfPseudoC':
         result = activeSession.decompileElfPseudoC(payload.elfIndex);

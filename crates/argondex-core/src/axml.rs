@@ -493,6 +493,46 @@ pub fn parse_resources_arsc(bytes: &[u8]) -> Result<ResourceTable> {
                     let offsets_start = sub_pos.saturating_add(s_header_size);
                     let data_start = sub_pos.saturating_add(entries_start);
 
+                    let mut parse_entry_at = |e_idx: u32, entry_offset: usize| {
+                        let e_pos = data_start.saturating_add(entry_offset);
+                        if e_pos + 8 > pkg_end {
+                            return;
+                        }
+                        let e_size = read_u16_le(bytes, e_pos) as usize;
+                        let e_flags = read_u16_le(bytes, e_pos + 2);
+                        let key_idx = read_u32_le(bytes, e_pos + 4) as usize;
+                        let key_name = key_strings
+                            .get(key_idx)
+                            .cloned()
+                            .unwrap_or_else(|| format!("res_{}", e_idx));
+                        let res_id = ((pkg_id & 0xff) << 24)
+                            | ((type_id & 0xff) << 16)
+                            | (e_idx & 0xffff);
+                        let id_hex = format!("0x{:08x}", res_id);
+
+                        let val_str = if (e_flags & 0x0001) == 0 && e_pos + e_size + 8 <= pkg_end {
+                            let v_type = bytes[e_pos + e_size + 3];
+                            let v_data = read_u32_le(bytes, e_pos + e_size + 4);
+                            format_typed_value(v_type, v_data, &global_strings, None, "")
+                                .unwrap_or_default()
+                        } else {
+                            "(complex/bag)".to_string()
+                        };
+
+                        if !by_id.contains_key(&res_id) {
+                            let idx = entries.len();
+                            by_id.insert(res_id, idx);
+                            entries.push(ResourceEntry {
+                                id: res_id,
+                                id_hex,
+                                package_name: pkg_name.clone(),
+                                res_type: type_name.clone(),
+                                name: key_name,
+                                value: val_str,
+                            });
+                        }
+                    };
+
                     if !is_sparse {
                         for e_idx in 0..entry_count {
                             let off_pos = offsets_start.saturating_add(e_idx * 4);
@@ -503,43 +543,18 @@ pub fn parse_resources_arsc(bytes: &[u8]) -> Result<ResourceTable> {
                             if entry_offset == 0xffff_ffff {
                                 continue;
                             }
-                            let e_pos = data_start.saturating_add(entry_offset as usize);
-                            if e_pos + 8 > pkg_end {
-                                continue;
+                            parse_entry_at(e_idx as u32, entry_offset as usize);
+                        }
+                    } else {
+                        // Android 12+ Sparse ResTable_type: array of (u16 idx, u16 offset_div4)
+                        for s_idx in 0..entry_count {
+                            let off_pos = offsets_start.saturating_add(s_idx * 4);
+                            if off_pos + 4 > pkg_end {
+                                break;
                             }
-                            let e_size = read_u16_le(bytes, e_pos) as usize;
-                            let e_flags = read_u16_le(bytes, e_pos + 2);
-                            let key_idx = read_u32_le(bytes, e_pos + 4) as usize;
-                            let key_name = key_strings
-                                .get(key_idx)
-                                .cloned()
-                                .unwrap_or_else(|| format!("res_{}", e_idx));
-                            let res_id = ((pkg_id & 0xff) << 24)
-                                | ((type_id & 0xff) << 16)
-                                | ((e_idx as u32) & 0xffff);
-                            let id_hex = format!("0x{:08x}", res_id);
-
-                            let val_str = if (e_flags & 0x0001) == 0 && e_pos + e_size + 8 <= pkg_end {
-                                let v_type = bytes[e_pos + e_size + 3];
-                                let v_data = read_u32_le(bytes, e_pos + e_size + 4);
-                                format_typed_value(v_type, v_data, &global_strings, None, "")
-                                    .unwrap_or_default()
-                            } else {
-                                "(complex/bag)".to_string()
-                            };
-
-                            if !by_id.contains_key(&res_id) {
-                                let idx = entries.len();
-                                by_id.insert(res_id, idx);
-                                entries.push(ResourceEntry {
-                                    id: res_id,
-                                    id_hex,
-                                    package_name: pkg_name.clone(),
-                                    res_type: type_name.clone(),
-                                    name: key_name,
-                                    value: val_str,
-                                });
-                            }
+                            let e_idx = read_u16_le(bytes, off_pos) as u32;
+                            let offset_div4 = read_u16_le(bytes, off_pos + 2) as usize;
+                            parse_entry_at(e_idx, offset_div4 * 4);
                         }
                     }
                 }

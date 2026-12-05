@@ -5,6 +5,7 @@ pub mod axml;
 pub mod dex;
 pub mod elf;
 pub mod error;
+pub mod parity;
 pub mod session;
 pub mod zip;
 

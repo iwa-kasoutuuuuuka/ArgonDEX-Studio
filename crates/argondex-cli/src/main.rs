@@ -3,6 +3,7 @@
 
 use argondex_core::dex::decompiler::decompile_class_to_java;
 use argondex_core::dex::sanitize_class_path;
+use argondex_core::parity::compute_apk_diff;
 use argondex_core::ArgonSession;
 use clap::{Parser, Subcommand};
 use rayon::prelude::*;
@@ -38,6 +39,13 @@ enum Commands {
         /// Optional path to write SARIF v2.1.0 report
         #[arg(long)]
         sarif: Option<PathBuf>,
+    },
+    /// Compare two APK versions (permissions, DEX classes, Unified Java AST diff & native symbols)
+    Diff {
+        /// Baseline .apk path
+        base_apk: PathBuf,
+        /// Target .apk path
+        target_apk: PathBuf,
     },
     /// Benchmark full APK parse + parallel decompilation + security audit throughput
     Bench {
@@ -328,6 +336,27 @@ fn main() {
     let res = match cli.command {
         Commands::Decompile { apk, out } => cmd_decompile(&apk, &out),
         Commands::Audit { apk, sarif } => cmd_audit(&apk, sarif.as_deref()),
+        Commands::Diff { base_apk, target_apk } => {
+            let b_bytes = fs::read(&base_apk);
+            let t_bytes = fs::read(&target_apk);
+            match (b_bytes, t_bytes) {
+                (Ok(bb), Ok(tb)) => {
+                    let b_name = base_apk.file_name().and_then(|s| s.to_str()).unwrap_or("base.apk");
+                    let t_name = target_apk.file_name().and_then(|s| s.to_str()).unwrap_or("target.apk");
+                    match (ArgonSession::from_apk_bytes(bb, b_name), ArgonSession::from_apk_bytes(tb, t_name)) {
+                        (Ok(bs), Ok(ts)) => {
+                            let report = compute_apk_diff(&bs, &ts);
+                            match serde_json::to_string_pretty(&report) {
+                                Ok(json) => { println!("{}", json); Ok(()) }
+                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error>),
+                            }
+                        }
+                        (Err(e), _) | (_, Err(e)) => Err(Box::new(e) as Box<dyn std::error::Error>),
+                    }
+                }
+                (Err(e), _) | (_, Err(e)) => Err(Box::new(e) as Box<dyn std::error::Error>),
+            }
+        }
         Commands::Bench { apk, iterations } => cmd_bench(&apk, iterations),
         Commands::Serve { port, root, coop_coep } => cmd_serve(port, &root, coop_coep),
     };

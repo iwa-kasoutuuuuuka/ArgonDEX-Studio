@@ -77,12 +77,24 @@
       return this._call('decompileClass', { dexIndex, classIndex });
     }
 
+    decompileClassSmart(dexIndex, classIndex, smartDeobf = false) {
+      return this._call('decompileClassSmart', { dexIndex, classIndex, smartDeobf });
+    }
+
     getMethodCfg(dexIndex, classIndex, methodName) {
       return this._call('getMethodCfg', { dexIndex, classIndex, methodName });
     }
 
     disassembleElf(elfIndex) {
       return this._call('disassembleElf', { elfIndex });
+    }
+
+    disassembleElfMultiArch(elfIndex, archOverride = null) {
+      return this._call('disassembleElfMultiArch', { elfIndex, archOverride });
+    }
+
+    scanRegisterNatives(elfIndex) {
+      return this._call('scanRegisterNatives', { elfIndex });
     }
 
     decompileElfPseudoC(elfIndex) {

@@ -431,9 +431,43 @@ impl ApkArchive {
             )
         })?;
 
-        let total_entries = read_u16_le(bytes, eocd_offset + 10) as usize;
-        let cd_size = read_u32_le(bytes, eocd_offset + 12) as usize;
-        let cd_offset = read_u32_le(bytes, eocd_offset + 16) as usize;
+        let mut total_entries = read_u16_le(bytes, eocd_offset + 10) as usize;
+        let mut cd_size = read_u32_le(bytes, eocd_offset + 12) as usize;
+        let mut cd_offset = read_u32_le(bytes, eocd_offset + 16) as usize;
+
+        // ZIP64 End of Central Directory Locator (0x07064b50) & Record (0x06064b50)
+        if eocd_offset >= 20 && read_u32_le(bytes, eocd_offset - 20) == 0x07064b50 {
+            let z64_off = u64::from_le_bytes([
+                bytes[eocd_offset - 12],
+                bytes[eocd_offset - 11],
+                bytes[eocd_offset - 10],
+                bytes[eocd_offset - 9],
+                bytes[eocd_offset - 8],
+                bytes[eocd_offset - 7],
+                bytes[eocd_offset - 6],
+                bytes[eocd_offset - 5],
+            ]) as usize;
+            if z64_off + 56 <= bytes.len() && read_u32_le(bytes, z64_off) == 0x06064b50 {
+                let z64_entries = u64::from_le_bytes(
+                    bytes[z64_off + 32..z64_off + 40].try_into().unwrap(),
+                ) as usize;
+                let z64_cd_size = u64::from_le_bytes(
+                    bytes[z64_off + 40..z64_off + 48].try_into().unwrap(),
+                ) as usize;
+                let z64_cd_off = u64::from_le_bytes(
+                    bytes[z64_off + 48..z64_off + 56].try_into().unwrap(),
+                ) as usize;
+                if total_entries == 0xffff {
+                    total_entries = z64_entries;
+                }
+                if cd_size == 0xffff_ffff {
+                    cd_size = z64_cd_size;
+                }
+                if cd_offset == 0xffff_ffff {
+                    cd_offset = z64_cd_off;
+                }
+            }
+        }
 
         let signing_block = parse_apk_signing_block(bytes, cd_offset).unwrap_or_default();
 

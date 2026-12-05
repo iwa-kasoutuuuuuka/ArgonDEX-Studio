@@ -28,6 +28,8 @@
     wasmClient: null,
     wasmOverview: null,
     wasmDurationMs: 0,
+    wasmModeActive: false,
+    wasmClassCache: new Map(),
     theme: 'dark',
     codeRenderLimit: 800,
     bgXrefToken: 0,
@@ -334,6 +336,63 @@
     const t0 = performance.now();
     setStatus(`Parsing ZIP archive & APK Signing Block (${fileName})...`);
     await yieldToUi();
+    // WASM-First Fast Path for large APKs (> 2 MB) to avoid blocking the browser UI thread
+    const LARGE_APK_WASM_THRESHOLD = 2 * 1024 * 1024;
+    if (State.wasmClient && State.wasmClient.ready && arrayBuffer.byteLength >= LARGE_APK_WASM_THRESHOLD) {
+      setStatus(`Loading large APK (${formatBytes(arrayBuffer.byteLength)}) in Rust/WASM Worker (zero main-thread block)...`);
+      await yieldToUi();
+      const tWasm = performance.now();
+      try {
+        const ov = await State.wasmClient.loadApk(arrayBuffer, fileName);
+        State.wasmOverview = ov;
+        State.wasmDurationMs = Math.round((performance.now() - tWasm) * 100) / 100;
+        State.wasmModeActive = true;
+        State.wasmClassCache.clear();
+        const badge = document.getElementById('engine-badge');
+        if (badge) {
+          badge.textContent = `Engine: Rust/WASM-First v${State.wasmClient.version} (${State.wasmDurationMs}ms, ${ov.classCount} classes)`;
+        }
+        // Populate lightweight UI state from WASM overview with lazy on-demand class decompilation
+        const entryMap = new Map();
+        for (const e of (ov.apk?.entries || [])) entryMap.set(e.name, e);
+        State.apk = { ...ov.apk, entryMap, rawBytes: new Uint8Array(arrayBuffer) };
+        State.manifestInfo = ov.manifest || null;
+        State.manifestAxml = ov.manifestXml ? { isBinary: true, xml: ov.manifestXml, root: null, stringPool: [], resourceIds: [] } : null;
+        State.elfFiles = ov.elfFiles || [];
+        State.securityAudit = ov.audit || null;
+        State.taintFlows = ov.taintFlows || [];
+        State.deobfData = ov.deobfuscation || null;
+        State.mitreAttack = ov.mitreAttack || null;
+        State.allClasses = (ov.classes || []).map((c) => ({
+          ...c,
+          descriptor: `L${c.fullName.replace(/\./g, '/')};`,
+          staticFields: [],
+          instanceFields: [],
+          directMethods: [],
+          virtualMethods: [],
+          allMethods: [],
+          _wasmRef: { dexIndex: c.dexIndex, classIndex: c.classIndex },
+          _decompiledCache: null
+        }));
+        State.classByName = new Map(State.allClasses.map(c => [c.fullName, c]));
+        State.selectedClass = State.allClasses[0] || null;
+        if (State.selectedClass) {
+          const dec = await State.wasmClient.decompileClassSmart(
+            State.selectedClass._wasmRef.dexIndex,
+            State.selectedClass._wasmRef.classIndex,
+            !!State.smartDeobfEnabled
+          );
+          State.selectedClass._decompiledCache = dec;
+        }
+        setStatus(`Loaded ${fileName} via Rust/WASM Worker in ${State.wasmDurationMs} ms (${State.allClasses.length} classes, on-demand decompilation active).`);
+        renderAll();
+        return;
+      } catch (wasmErr) {
+        console.warn('WASM-First load fallback to Pure-JS:', wasmErr);
+        State.wasmModeActive = false;
+      }
+    }
+
     // Kick off Rust/WASM Web Worker session in parallel when available (non-blocking)
     let wasmPromise = null;
     if (State.wasmClient && State.wasmClient.ready) {
@@ -2671,6 +2730,15 @@
       State.codeRenderLimit = 800;
       State.activeMode = 'code';
       closeGlobalSearchModal();
+      if (State.wasmModeActive && State.wasmClient && target._wasmRef && !target._decompiledCache) {
+        State.wasmClient
+          .decompileClassSmart(target._wasmRef.dexIndex, target._wasmRef.classIndex, !!State.smartDeobfEnabled)
+          .then((dec) => {
+            target._decompiledCache = dec;
+            if (State.selectedClass === target) renderCenterWorkbench();
+          })
+          .catch(() => {});
+      }
       renderAll();
     } else {
       setStatus(`External framework/SDK class reference: ${className}`);

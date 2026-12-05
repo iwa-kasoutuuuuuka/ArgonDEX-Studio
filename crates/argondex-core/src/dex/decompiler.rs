@@ -463,7 +463,7 @@ pub fn decompile_method_to_java(
         }
 
         let op = ins.opcode;
-        let name = ins.name.as_str();
+        let name = ins.name.as_ref();
 
         // 1. Move
         if (0x01..=0x09).contains(&op) {
@@ -506,7 +506,7 @@ pub fn decompile_method_to_java(
                 let mut used_count = 0usize;
                 for nk in &insns[i + 1..] {
                     let fmt_reads_b = matches!(
-                        nk.fmt.as_str(),
+                        nk.fmt.as_ref(),
                         "12x" | "22x" | "32x" | "22t" | "22s" | "22b" | "22c" | "23x"
                     );
                     let fmt_reads_c = nk.fmt == "23x";

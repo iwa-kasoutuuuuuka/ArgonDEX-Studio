@@ -42,6 +42,45 @@ impl WasmArgonSession {
         serde_wasm_bindgen::to_value(&dec).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// On-demand lazy decompilation with optional Smart ProGuard/R8 Deobfuscation applied.
+    #[wasm_bindgen(js_name = decompileClassSmart)]
+    pub fn decompile_class_smart(
+        &self,
+        dex_index: usize,
+        class_index: usize,
+        smart_deobf: bool,
+    ) -> Result<JsValue, JsValue> {
+        let dec = self
+            .inner
+            .decompile_class_smart(dex_index, class_index, smart_deobf)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        serde_wasm_bindgen::to_value(&dec).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// On-demand Multi-ABI (ARM64 / ARM32 / x86_64) disassembly.
+    #[wasm_bindgen(js_name = disassembleElfMultiArch)]
+    pub fn disassemble_elf_multi_arch(
+        &self,
+        elf_index: usize,
+        arch_override: Option<String>,
+    ) -> Result<JsValue, JsValue> {
+        let lines = self
+            .inner
+            .disassemble_elf_arch(elf_index, arch_override.as_deref())
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        serde_wasm_bindgen::to_value(&lines).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Dynamic JNI RegisterNatives scanner for a native ELF binary.
+    #[wasm_bindgen(js_name = scanRegisterNatives)]
+    pub fn scan_register_natives(&self, elf_index: usize) -> Result<JsValue, JsValue> {
+        let rep = self
+            .inner
+            .scan_elf_register_natives(elf_index)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        serde_wasm_bindgen::to_value(&rep).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     /// On-demand CFG + Dominator Tree + McCabe complexity for a specific method.
     #[wasm_bindgen(js_name = getMethodCfg)]
     pub fn get_method_cfg(

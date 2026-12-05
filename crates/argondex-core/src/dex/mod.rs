@@ -11,6 +11,7 @@ use crate::zip::bytes_to_hex;
 use opcodes::{InsnFormat, RefKind, OPCODE_TABLE};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 // ==================== ACCESS FLAGS ====================
@@ -354,9 +355,9 @@ pub struct Instruction {
     pub file_byte_offset: usize,
     pub unit_len: usize,
     pub opcode: u8,
-    pub name: String,
-    pub fmt: String,
-    pub ref_type: String,
+    pub name: Cow<'static, str>,
+    pub fmt: Cow<'static, str>,
+    pub ref_type: Cow<'static, str>,
     pub v_a: usize,
     pub v_b: usize,
     pub v_c: usize,
@@ -725,9 +726,9 @@ fn parse_code_item(
                 file_byte_offset: insns_base + pc * 2,
                 unit_len,
                 opcode: 0x00,
-                name: ".packed-switch-payload".to_string(),
-                fmt: "payload".to_string(),
-                ref_type: "none".to_string(),
+                name: Cow::Borrowed(".packed-switch-payload"),
+                fmt: Cow::Borrowed("payload"),
+                ref_type: Cow::Borrowed("none"),
                 v_a: 0,
                 v_b: 0,
                 v_c: 0,
@@ -757,9 +758,9 @@ fn parse_code_item(
                 file_byte_offset: insns_base + pc * 2,
                 unit_len,
                 opcode: 0x00,
-                name: ".sparse-switch-payload".to_string(),
-                fmt: "payload".to_string(),
-                ref_type: "none".to_string(),
+                name: Cow::Borrowed(".sparse-switch-payload"),
+                fmt: Cow::Borrowed("payload"),
+                ref_type: Cow::Borrowed("none"),
                 v_a: 0,
                 v_b: 0,
                 v_c: 0,
@@ -813,9 +814,9 @@ fn parse_code_item(
                 file_byte_offset: insns_base + pc * 2,
                 unit_len,
                 opcode: 0x00,
-                name: ".array-data-payload".to_string(),
-                fmt: "payload".to_string(),
-                ref_type: "none".to_string(),
+                name: Cow::Borrowed(".array-data-payload"),
+                fmt: Cow::Borrowed("payload"),
+                ref_type: Cow::Borrowed("none"),
                 v_a: 0,
                 v_b: 0,
                 v_c: 0,
@@ -1043,10 +1044,19 @@ fn parse_code_item(
             RefKind::None => {}
         }
 
-        let mut hex_parts = Vec::with_capacity(unit_len);
+        const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut raw_hex = String::with_capacity(unit_len * 5);
         for u in 0..unit_len {
+            if u > 0 {
+                raw_hex.push(' ');
+            }
             let w = u16_at(pc + u);
-            hex_parts.push(format!("{:02x}{:02x}", w & 0xff, (w >> 8) & 0xff));
+            let lo = (w & 0xff) as usize;
+            let hi_b = ((w >> 8) & 0xff) as usize;
+            raw_hex.push(HEX_DIGITS[lo >> 4] as char);
+            raw_hex.push(HEX_DIGITS[lo & 0x0f] as char);
+            raw_hex.push(HEX_DIGITS[hi_b >> 4] as char);
+            raw_hex.push(HEX_DIGITS[hi_b & 0x0f] as char);
         }
 
         let smali_operands = match fmt {
@@ -1110,13 +1120,13 @@ fn parse_code_item(
             }
         };
 
-        let op_name = if meta.name == "unused" {
-            format!("unused_{:02x}", op)
+        let op_name: Cow<'static, str> = if meta.name == "unused" {
+            Cow::Owned(format!("unused_{:02x}", op))
         } else {
-            meta.name.to_string()
+            Cow::Borrowed(meta.name)
         };
         let smali = if smali_operands.is_empty() {
-            op_name.clone()
+            op_name.as_ref().to_string()
         } else {
             format!("{} {}", op_name, smali_operands)
         };
@@ -1127,8 +1137,8 @@ fn parse_code_item(
             unit_len,
             opcode: op,
             name: op_name,
-            fmt: fmt.as_str().to_string(),
-            ref_type: meta.ref_kind.as_str().to_string(),
+            fmt: Cow::Borrowed(fmt.as_str()),
+            ref_type: Cow::Borrowed(meta.ref_kind.as_str()),
             v_a,
             v_b,
             v_c,
@@ -1137,7 +1147,7 @@ fn parse_code_item(
             target,
             ref_index,
             ref_obj,
-            raw_hex: hex_parts.join(" "),
+            raw_hex,
             smali,
             line: debug_info.address_lines.get(&pc).copied(),
         });

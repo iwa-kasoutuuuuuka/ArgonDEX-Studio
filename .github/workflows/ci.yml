@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/rust-core]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-and-wasm:
+    name: Rust Core, CLI & WASM Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Rust workspace tests (unit + golden parity)
+        run: cargo test --workspace
+      - name: Build native parallel CLI (release)
+        run: cargo build --release -p argondex-cli
+      - name: Build WebAssembly target (wasm-release)
+        run: cargo build --profile wasm-release -p argondex-wasm --target wasm32-unknown-unknown
+      - name: Smoke-test native CLI audit & bench
+        run: |
+          ./target/release/argondex audit ./ArgonVault_v2.4.1_sample.apk
+          ./target/release/argondex bench ./ArgonVault_v2.4.1_sample.apk -i 20
+
+  js-regression:
+    name: Pure-JS 25-Stage Verification Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run 25-stage automated debug & security verification
+        run: node tests/test_suite.js

@@ -1365,7 +1365,7 @@ pub fn scan_cryptographic_constants(bytes: &[u8], file_name: &str) -> Vec<Crypto
         if bytes.len() < needle.len() {
             continue;
         }
-        if let Some(pos) = bytes.windows(needle.len()).position(|w| w == needle) {
+        if let Some(pos) = memchr::memmem::find(bytes, needle) {
             hits.push(CryptoHit {
                 algorithm: alg.to_string(),
                 signature: desc.to_string(),

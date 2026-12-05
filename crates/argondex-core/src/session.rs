@@ -3,10 +3,9 @@
 //! and parallel batch export (`rayon` when `parallel` feature is enabled).
 
 use crate::advanced::{
-    compute_cfg_metrics, decompile_arm64_to_pseudo_c, decrypt_obfuscated_strings,
-    disassemble_elf_text_section, generate_cyclonedx_sbom, generate_frida_hook_script,
-    generate_sarif_report, run_taint_analysis, scan_cryptographic_constants, CfgMetrics,
-    CryptoHit, DecryptedStringHit, DisasmLine, TaintFlow,
+    compute_cfg_metrics, decompile_arm64_to_pseudo_c, disassemble_elf_text_section,
+    generate_cyclonedx_sbom, generate_frida_hook_script, generate_sarif_report, run_taint_analysis,
+    scan_cryptographic_constants, CfgMetrics, CryptoHit, DecryptedStringHit, DisasmLine, TaintFlow,
 };
 use crate::axml::{
     analyze_manifest, parse_axml, parse_resources_arsc, ManifestInfo, ParsedAxml, ResourceTable,
@@ -18,6 +17,11 @@ use crate::dex::decompiler::{
 use crate::dex::{parse_dex_file, DexFile};
 use crate::elf::{parse_elf_binary, run_static_security_audit, ElfBinary, SecurityAuditReport};
 use crate::error::{ArgonError, Result};
+use crate::parity::{
+    analyze_obfuscation_and_generate_mappings, apply_smart_deobfuscation_to_java,
+    disassemble_multi_arch_elf, map_mitre_attack_mobile, scan_dynamic_register_natives,
+    DeobfuscationReport, MitreAttackReport, RegisterNativesReport,
+};
 use crate::zip::{ApkArchive, ApkArchiveMeta};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +56,8 @@ pub struct SessionOverview {
     pub taint_flows: Vec<TaintFlow>,
     pub decrypted_strings: Vec<DecryptedStringHit>,
     pub crypto_hits: Vec<CryptoHit>,
+    pub deobfuscation: DeobfuscationReport,
+    pub mitre_attack: MitreAttackReport,
 }
 
 pub struct ArgonSession {
@@ -65,6 +71,8 @@ pub struct ArgonSession {
     pub taint_flows: Vec<TaintFlow>,
     pub decrypted_strings: Vec<DecryptedStringHit>,
     pub crypto_hits: Vec<CryptoHit>,
+    pub deobfuscation: DeobfuscationReport,
+    pub mitre_attack: MitreAttackReport,
 }
 
 impl ArgonSession {
@@ -157,7 +165,16 @@ impl ArgonSession {
             Some(&apk.meta.signing_block),
         );
         let taint_flows = run_taint_analysis(&dex_files);
-        let decrypted_strings = decrypt_obfuscated_strings(&dex_files);
+        let deobfuscation =
+            analyze_obfuscation_and_generate_mappings(Some(&apk.meta), &dex_files, &elf_files);
+        let decrypted_strings = deobfuscation.decrypted_strings.clone();
+        let mitre_attack = map_mitre_attack_mobile(
+            manifest_info.as_ref(),
+            &dex_files,
+            &elf_files,
+            &taint_flows,
+            Some(&deobfuscation),
+        );
 
         Ok(Self {
             apk,
@@ -170,6 +187,8 @@ impl ArgonSession {
             taint_flows,
             decrypted_strings,
             crypto_hits,
+            deobfuscation,
+            mitre_attack,
         })
     }
 
@@ -205,7 +224,53 @@ impl ArgonSession {
             taint_flows: self.taint_flows.clone(),
             decrypted_strings: self.decrypted_strings.clone(),
             crypto_hits: self.crypto_hits.clone(),
+            deobfuscation: self.deobfuscation.clone(),
+            mitre_attack: self.mitre_attack.clone(),
         }
+    }
+
+    pub fn decompile_class_smart(
+        &self,
+        dex_index: usize,
+        class_index: usize,
+        smart_deobf: bool,
+    ) -> Result<DecompiledClass> {
+        let dex = self
+            .dex_files
+            .get(dex_index)
+            .ok_or_else(|| ArgonError::OutOfBounds(format!("Invalid dex_index {}", dex_index)))?;
+        let cls = dex.classes.get(class_index).ok_or_else(|| {
+            ArgonError::OutOfBounds(format!("Invalid class_index {}", class_index))
+        })?;
+        let mut dec = decompile_class_to_java(cls, self.resources.as_ref());
+        if smart_deobf {
+            dec.java = apply_smart_deobfuscation_to_java(&dec.java, cls, &self.deobfuscation);
+        }
+        Ok(dec)
+    }
+
+    pub fn disassemble_elf_arch(
+        &self,
+        elf_index: usize,
+        arch_override: Option<&str>,
+    ) -> Result<Vec<DisasmLine>> {
+        let elf = self
+            .elf_files
+            .get(elf_index)
+            .ok_or_else(|| ArgonError::OutOfBounds(format!("Invalid elf_index {}", elf_index)))?;
+        Ok(disassemble_multi_arch_elf(&elf.raw_bytes, elf, arch_override))
+    }
+
+    pub fn scan_elf_register_natives(&self, elf_index: usize) -> Result<RegisterNativesReport> {
+        let elf = self
+            .elf_files
+            .get(elf_index)
+            .ok_or_else(|| ArgonError::OutOfBounds(format!("Invalid elf_index {}", elf_index)))?;
+        Ok(scan_dynamic_register_natives(
+            &elf.raw_bytes,
+            elf,
+            &self.dex_files,
+        ))
     }
 
     /// On-demand lazy decompilation of a single class (Java AST + Smali + CrossRefs).
