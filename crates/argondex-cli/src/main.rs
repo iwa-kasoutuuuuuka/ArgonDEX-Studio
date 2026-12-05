@@ -287,8 +287,7 @@ fn guess_content_type(path: &Path) -> &'static str {
 
 fn cmd_serve(port: u16, root: &Path, coop_coep: bool) -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("127.0.0.1:{}", port);
-    let server = tiny_http::Server::http(&addr)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    let server = tiny_http::Server::http(&addr).map_err(|e| std::io::Error::other(e.to_string()))?;
     let root_canon = fs::canonicalize(root)?;
     println!("ArgonDEX Studio Rust Server listening on http://{}", addr);
     println!("  Root:      {}", root_canon.display());

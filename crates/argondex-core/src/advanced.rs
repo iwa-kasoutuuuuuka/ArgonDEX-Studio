@@ -1518,7 +1518,8 @@ pub fn generate_frida_hook_script(
         .map(|m| m.package_name.as_str())
         .unwrap_or("com.example.app");
     let mut lines = vec![
-        format!("// ArgonDEX Studio (Rust Engine) — Automated Frida Dynamic Instrumentation Script"),
+        "// ArgonDEX Studio (Rust Engine) — Automated Frida Dynamic Instrumentation Script"
+            .to_string(),
         format!("// Target Package: {}", pkg),
         "Java.perform(function () {".to_string(),
         "    console.log('[ArgonDEX] Frida hooks attached to "
@@ -1579,11 +1580,11 @@ mod tests {
         let elf = parse_elf_binary(&elf_bytes, "lib/arm64-v8a/libnative-vault.so").unwrap();
 
         // 1. Taint analysis
-        let flows = run_taint_analysis(&[dex.clone()]);
+        let flows = run_taint_analysis(std::slice::from_ref(&dex));
         assert!(!flows.is_empty(), "Expected taint flows in sample APK");
 
         // 2. XOR string decryptor
-        let decrypted = decrypt_obfuscated_strings(&[dex.clone()]);
+        let decrypted = decrypt_obfuscated_strings(std::slice::from_ref(&dex));
         assert!(!decrypted.is_empty(), "Expected XOR decrypted string in sample APK");
 
         // 3. CFG metrics
@@ -1613,7 +1614,12 @@ mod tests {
         assert!(!crypto_hits.is_empty(), "Expected AES S-Box hit in libnative-vault.so");
 
         // 6. SARIF & CycloneDX SBOM
-        let audit = run_static_security_audit(Some(&mf), &[dex], &[elf.clone()], Some(&apk.meta.signing_block));
+        let audit = run_static_security_audit(
+            Some(&mf),
+            &[dex],
+            std::slice::from_ref(&elf),
+            Some(&apk.meta.signing_block),
+        );
         let sarif = generate_sarif_report(&audit, &flows, &apk.meta.file_name);
         assert_eq!(sarif["version"], "2.1.0");
         let sbom = generate_cyclonedx_sbom(&apk.meta, Some(&mf), &[elf]);

@@ -151,7 +151,9 @@ pub struct StringPool {
 
 fn decode_utf16le(slice: &[u8]) -> String {
     let units = slice
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]));
     char::decode_utf16(units)
         .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
@@ -519,9 +521,9 @@ pub fn parse_resources_arsc(bytes: &[u8]) -> Result<ResourceTable> {
                             "(complex/bag)".to_string()
                         };
 
-                        if !by_id.contains_key(&res_id) {
+                        if let std::collections::hash_map::Entry::Vacant(e) = by_id.entry(res_id) {
                             let idx = entries.len();
-                            by_id.insert(res_id, idx);
+                            e.insert(idx);
                             entries.push(ResourceEntry {
                                 id: res_id,
                                 id_hex,

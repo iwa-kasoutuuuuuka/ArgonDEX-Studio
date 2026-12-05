@@ -361,7 +361,15 @@
         State.elfFiles = ov.elfFiles || [];
         State.securityAudit = ov.audit || null;
         State.taintFlows = ov.taintFlows || [];
-        State.deobfData = ov.deobfuscation || null;
+        const toJsMap = (v) => (v instanceof Map ? v : new Map(Object.entries(v || {})));
+        State.deobfData = ov.deobfuscation
+          ? {
+              ...ov.deobfuscation,
+              classRenames: toJsMap(ov.deobfuscation.classRenames),
+              methodRenames: toJsMap(ov.deobfuscation.methodRenames),
+              fieldRenames: toJsMap(ov.deobfuscation.fieldRenames)
+            }
+          : null;
         State.mitreAttack = ov.mitreAttack || null;
         State.allClasses = (ov.classes || []).map((c) => ({
           ...c,

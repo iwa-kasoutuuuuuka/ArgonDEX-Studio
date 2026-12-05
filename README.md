@@ -96,22 +96,24 @@ python argondex_cli.py decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompil
 大規模 APK（マルチ DEX・数万クラス）の解析と一括出力を高速化するため、Cargo Workspace 構成による **共通 Rust コア (`argondex-core`) + WebAssembly (`argondex-wasm`) + ネイティブ並列 CLI (`argondex-cli`)** を実装しています。
 
 ### ワークスペース構成と特徴
-- **`crates/argondex-core`**: Pure Rust 解析エンジン（ZIP / 256MB Zip-Bomb 防御付き `flate2` INFLATE / SIMD Adler-32・CRC32・SHA-1/256 / AXML・ARSC / Dalvik 256命令・CFG・Java AST・Smali・Round-Trip パッチャ / ELF32・64・OWASP MASVS / SSA テイント・XOR 復号・ドミネータ木・ARM64 逆アセンブラ & 擬似C・暗号定数スキャナ・SARIF/SBOM/Frida）。`decompiled_out/` のゴールデン出力と完全一致。
-- **`crates/argondex-wasm`**: Web IDE 向け Stateful `WasmArgonSession` バインディング（`opt-level = "z"` + Full LTO により **468.1 KB** まで軽量化）。`js/argon_wasm_worker.js` / `js/argon_wasm_bridge.js` を介して Web Worker 上で非同期実行し、WASM 未生成環境では既存 Pure-JS へ安全にフォールバック。
-- **`crates/argondex-cli`**: `argondex_cli.py` + Node.js を置き換える単一ネイティブバイナリ（約 1.9 MB）。アダプティブ `rayon` 並列化（小規模 APK はスレッド同期ゼロ、大規模 APK は全コア並列）および COOP/COEP ヘッダ対応ローカル Web サーバを内蔵。
+- **`crates/argondex-core`**: Pure Rust 解析エンジン（ZIP / **ZIP64** / 256MB Zip-Bomb 防御付き `flate2` INFLATE / SIMD Adler-32・CRC32・SHA-1・SHA-256 / AXML・**Android 12+ Sparse `resources.arsc`** / Dalvik 256命令（`Cow<'static, str>` 低アロケーション設計）・CFG・Java AST・Smali・Round-Trip パッチャ / ELF32・64・OWASP MASVS / SSA テイント・XOR 復号・ドミネータ木・**Multi-ABI (ARM64/ARM32/x86_64) 逆アセンブラ & ARM64 擬似C**・**動的 JNI `RegisterNatives` スキャナ**・**SIMD (`memchr::memmem`) 暗号定数スキャナ**・**ProGuard/R8 スマート難読化解除**・**APK BinDiff & Unified Java Diff**・**MITRE ATT&CK Mobile** / SARIF / SBOM / Frida）。`decompiled_out/`（`AndroidManifest.xml`, 全 Java/Smali, `CryptoTokenHelper.java`, `libnative-vault.so.c`）とゴールデン完全一致。
+- **`crates/argondex-wasm`**: Web IDE 向け Stateful `WasmArgonSession` バインディング（`opt-level = "z"` + Full LTO、`strip = "none"` により `wasm-bindgen` 警告ゼロ）。`js/argon_wasm_worker.js` / `js/argon_wasm_bridge.js` を介して Web Worker 上で非同期実行し、**2 MB 以上の大型 APK ではメインスレッドの Pure-JS パースをスキップする WASM-First オンデマンド逆コンパイルモード**へ自動切替（WASM 未生成環境では既存 Pure-JS へ安全フォールバック）。
+- **`crates/argondex-cli`**: `argondex_cli.py` + Node.js を置き換える単一ネイティブバイナリ（約 1.9 MB）。アダプティブ `rayon` 並列化（小規模 APK はスレッド同期ゼロ、大規模 APK は全コア並列）、`decompile` / `audit` / **`diff`** / `bench` / `serve --coop-coep` サブコマンドを内蔵。
 
 ### ビルド＆実行方法
 
 ```bash
-# 1. Rust コア & ゴールデンパリティテスト (10 tests)
+# 1. Rust 静的解析 (Clippy -D warnings) & コア・ゴールデンパリティテスト (11 tests)
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 # 2. ネイティブ並列 CLI のリリースビルド
 cargo build --release -p argondex-cli
 
-# 3. APK 一括逆コンパイル / 監査 / ベンチマーク / Web IDE サーバ起動
+# 3. APK 一括逆コンパイル / 監査 / BinDiff / ベンチマーク / Web IDE サーバ起動
 ./target/release/argondex decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompiled_out_rs
 ./target/release/argondex audit ./ArgonVault_v2.4.1_sample.apk --sarif ./report.sarif.json
+./target/release/argondex diff ./base.apk ./target.apk
 ./target/release/argondex bench ./ArgonVault_v2.4.1_sample.apk -i 200
 ./target/release/argondex serve --port 8765 --coop-coep
 
@@ -121,12 +123,11 @@ cargo build --profile wasm-release -p argondex-wasm --target wasm32-unknown-unkn
 wasm-bindgen --target web --out-dir wasm-pkg target/wasm32-unknown-unknown/wasm-release/argondex_wasm.wasm
 ```
 
-### 実測パフォーマンス（`ArgonVault_v2.4.1_sample.apk`）
+### 実測パフォーマンス＆品質（`ArgonVault_v2.4.1_sample.apk`）
 | 項目 | 指標 | 結果 |
 | :--- | :--- | :--- |
-| **メモリ内フル解析＋全クラス逆コンパイル (200回平均)** | Rust ネイティブ (`argondex bench`) | **0.560 ms/run**（Node.js JIT: `0.617 ms/run`） |
-| **WASM バイナリサイズ (`wasm-release`)** | `wasm-pkg/argondex_wasm_bg.wasm` | **468.1 KB**（通常 release `1,074.9 KB` から **56.5% 削減**） |
-| **ゴールデンパリティ & 回帰テスト** | `cargo test` + `node tests/test_suite.js` | **Rust 10/10 + JS 25/25 全パス** |
+| **フル解析＋難読化解除＋MITRE＋全クラス逆コンパイル (200回平均)** | Rust ネイティブ (`argondex bench`) | **0.809 ms/run**（基本パイプライン単体: `0.560 ms/run`） |
+| **静的解析 & テスト / CI** | `clippy -D warnings` + `cargo test` + `test_suite.js` | **Clippy 警告 0 / Rust 11/11 + JS 25/25 全パス（GitHub Actions CI 対応）** |
 
 ---
 
@@ -281,22 +282,24 @@ python argondex_cli.py decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompil
 For large Multi-DEX APKs and high-throughput batch pipelines, ArgonDEX Studio provides a Cargo Workspace with a shared pure-Rust core (`argondex-core`), a compact WebAssembly target (`argondex-wasm`), and a standalone parallel native CLI (`argondex-cli`).
 
 ### Workspace Crates
-- **`crates/argondex-core`**: Zero-copy-oriented Rust engine covering ZIP + 256 MB Zip-Bomb-guarded `flate2` INFLATE, SIMD Adler-32 / CRC32 / SHA-1 / SHA-256, AXML / `resources.arsc`, Dalvik 256-opcode disassembler / CFG / Java AST / Smali / Round-Trip Patcher, ELF32/64 + OWASP MASVS audit, multi-hop SSA taint, XOR decryptor, CFG dominators, ARM64 disassembler & Pseudo-C, crypto constant scanner, and SARIF / CycloneDX SBOM / Frida exporters. Verified for exact parity against `decompiled_out/`.
-- **`crates/argondex-wasm`**: Stateful `WasmArgonSession` bindings (**468.1 KB** under `wasm-release` with `opt-level = "z"` + Full LTO) wired to the Web IDE via `js/argon_wasm_worker.js` & `js/argon_wasm_bridge.js`, with automatic fallback to Pure-JS when `wasm-pkg/` is absent.
-- **`crates/argondex-cli`**: Single-binary native CLI (~1.9 MB) with adaptive `rayon` parallelism (`decompile`, `audit`, `bench`, and `serve --coop-coep`).
+- **`crates/argondex-core`**: Zero-copy-oriented Rust engine covering ZIP / **ZIP64** + 256 MB Zip-Bomb-guarded `flate2` INFLATE, SIMD Adler-32 / CRC32 / SHA-1 / SHA-256, AXML / **Android 12+ Sparse `resources.arsc`**, Dalvik 256-opcode disassembler (`Cow<'static, str>`) / CFG / Java AST / Smali / Round-Trip Patcher, ELF32/64 + OWASP MASVS audit, multi-hop SSA taint, XOR decryptor, CFG dominators, **Multi-ABI (`ARM64`/`ARM32`/`x86_64`) disassembler & ARM64 Pseudo-C**, **dynamic JNI `RegisterNatives` scanner**, **SIMD (`memchr::memmem`) crypto constant scanner**, **Smart ProGuard/R8 deobfuscator**, **APK BinDiff**, and **MITRE ATT&CK Mobile** / SARIF / CycloneDX SBOM / Frida exporters. Verified for exact golden parity against `decompiled_out/` (including `CryptoTokenHelper.java` and `libnative-vault.so.c`).
+- **`crates/argondex-wasm`**: Stateful `WasmArgonSession` bindings wired to the Web IDE via `js/argon_wasm_worker.js` & `js/argon_wasm_bridge.js`, featuring a **WASM-First on-demand fast path** for large APKs (>= 2 MB) with automatic fallback to Pure-JS.
+- **`crates/argondex-cli`**: Single-binary native CLI (~1.9 MB) with adaptive `rayon` parallelism (`decompile`, `audit`, **`diff`**, `bench`, and `serve --coop-coep`).
 
 ### Build & Usage
 
 ```bash
-# Run Rust unit & golden parity tests (10 tests)
+# Run Clippy (-D warnings) and Rust unit & golden parity tests (11 tests)
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 # Build native parallel CLI
 cargo build --release -p argondex-cli
 
-# Decompile, audit, benchmark, or serve the Web IDE
+# Decompile, audit, diff, benchmark, or serve the Web IDE
 ./target/release/argondex decompile ./ArgonVault_v2.4.1_sample.apk --out ./decompiled_out_rs
 ./target/release/argondex audit ./ArgonVault_v2.4.1_sample.apk --sarif ./report.sarif.json
+./target/release/argondex diff ./base.apk ./target.apk
 ./target/release/argondex bench ./ArgonVault_v2.4.1_sample.apk -i 200
 ./target/release/argondex serve --port 8765 --coop-coep
 
@@ -329,6 +332,7 @@ node tests/test_suite.js
 
 ```text
 ArgonDEX-Studio/
+├── .github/workflows/ci.yml        # GitHub Actions CI (Rust Clippy/Test/WASM + JS 25-Stage Suite)
 ├── Cargo.toml                      # Rust Workspace (argondex-core / argondex-wasm / argondex-cli)
 ├── index.html                      # 9-Mode Dark-Glass Web IDE (ブラウザ統合開発環境)
 ├── argondex_cli.py                 # Legacy Python + Node.js CLI Decompiler & Web Server

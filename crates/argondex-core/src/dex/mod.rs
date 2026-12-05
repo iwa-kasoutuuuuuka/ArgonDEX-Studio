@@ -102,7 +102,7 @@ pub fn sanitize_class_path(full_name: &str) -> String {
     } else {
         full_name
     };
-    let normalized = raw.replace('\\', "/").replace('.', "/");
+    let normalized = raw.replace(['\\', '.'], "/");
     let parts: Vec<String> = normalized
         .split('/')
         .map(|seg| {
@@ -1158,7 +1158,7 @@ fn parse_code_item(
     let mut tries = Vec::new();
     if tries_size > 0 {
         let mut tries_pos = insns_base + (insns_size as usize) * 2;
-        if insns_size % 2 != 0 {
+        if !insns_size.is_multiple_of(2) {
             tries_pos += 2;
         }
         let handlers_base = tries_pos + (tries_size as usize) * 8;

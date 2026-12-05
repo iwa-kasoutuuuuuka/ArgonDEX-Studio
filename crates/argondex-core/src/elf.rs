@@ -630,7 +630,7 @@ fn match_secret_rules(s: &str) -> Vec<&'static str> {
     for kw in ["api_key", "api-key", "apikey", "secret", "token", "auth_token", "access_key"] {
         if let Some(pos) = lower.find(kw) {
             let rest = &s[pos + kw.len()..];
-            if let Some(sep) = rest.find(|c| c == ':' || c == '=') {
+            if let Some(sep) = rest.find([':', '=']) {
                 let after = rest[sep + 1..].trim_start().trim_start_matches(['\'', '"']);
                 let tok_len = after
                     .bytes()

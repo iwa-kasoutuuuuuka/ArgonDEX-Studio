@@ -365,6 +365,36 @@ pub fn analyze_obfuscation_and_generate_mappings(
     }
 }
 
+fn is_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// Replaces `prefix + ident` only when `ident` is followed by a non-identifier boundary.
+fn replace_bounded_ident(src: &str, prefix: &str, ident: &str, replacement: &str) -> String {
+    let needle = format!("{}{}", prefix, ident);
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(pos) = rest.find(&needle) {
+        let after_idx = pos + needle.len();
+        let next_is_ident = rest
+            .as_bytes()
+            .get(after_idx)
+            .map(|&b| is_ident_char(b))
+            .unwrap_or(false);
+        if !next_is_ident {
+            out.push_str(&rest[..pos]);
+            out.push_str(prefix);
+            out.push_str(replacement);
+            rest = &rest[after_idx..];
+        } else {
+            out.push_str(&rest[..after_idx]);
+            rest = &rest[after_idx..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn apply_smart_deobfuscation_to_java(
     java_source: &str,
     cls: &DexClass,
@@ -372,11 +402,11 @@ pub fn apply_smart_deobfuscation_to_java(
 ) -> String {
     let mut out = java_source.to_string();
 
-    // 1. Field accesses & declarations
+    // 1. Field accesses & declarations (word-boundary safe)
     for f in cls.static_fields.iter().chain(cls.instance_fields.iter()) {
         let key = format!("{}#{}", cls.full_name, f.name);
         if let Some(new_name) = deobf.field_renames.get(&key) {
-            out = out.replace(&format!("this.{}", f.name), &format!("this.{}", new_name));
+            out = replace_bounded_ident(&out, "this.", &f.name, new_name);
             out = out.replace(&format!(" {};", f.name), &format!(" {};", new_name));
             out = out.replace(&format!(" {} =", f.name), &format!(" {} =", new_name));
         }
@@ -422,7 +452,7 @@ pub fn apply_smart_deobfuscation_to_java(
                 if let Some(rel_end) = out[start..].find('}') {
                     let insert_at = start + rel_end + 1;
                     let note = format!(
-                        " /* Decrypted {}: \"{}\" */",
+                        " /* 🔓 Decrypted {}: \"{}\" */",
                         dec.cipher_type, dec.decrypted
                     );
                     out.insert_str(insert_at, &note);
@@ -984,7 +1014,7 @@ pub fn disassemble_multi_arch_elf(
                 mnemonic = "pop".into();
                 operands = format!("{{regs:0x{:x}}}", insn & 0xffff);
                 comment = "; Epilogue restore".into();
-            } else if (insn & 0x0de0_0000) == 0x0280_0000 {
+            } else if (insn & 0x0fe0_0000) == 0x0280_0000 {
                 mnemonic = "add".into();
                 operands = format!(
                     "r{}, r{}, #0x{:x}",
@@ -992,7 +1022,7 @@ pub fn disassemble_multi_arch_elf(
                     (insn >> 16) & 0xf,
                     insn & 0xff
                 );
-            } else if (insn & 0x0de0_0000) == 0x03a0_0000 {
+            } else if (insn & 0x0fe0_0000) == 0x03a0_0000 {
                 mnemonic = "mov".into();
                 operands = format!("r{}, #0x{:x}", (insn >> 12) & 0xf, insn & 0xff);
             }
@@ -1237,7 +1267,7 @@ mod tests {
         let apk_bytes = std::fs::read(root.join("ArgonVault_v2.4.1_sample.apk")).unwrap();
         let session = ArgonSession::from_apk_bytes(apk_bytes, "ArgonVault_v2.4.1_sample.apk").unwrap();
 
-        // 1. Smart Deobfuscator
+        // 1. Smart Deobfuscator + exact golden parity against CryptoTokenHelper.java
         let deobf = analyze_obfuscation_and_generate_mappings(
             Some(&session.apk.meta),
             &session.dex_files,
@@ -1247,6 +1277,20 @@ mod tests {
         assert_eq!(
             deobf.class_renames["com.argon.vault.obf.a"].new_simple,
             "CryptoTokenHelper"
+        );
+        let obf_idx = session.dex_files[0]
+            .classes
+            .iter()
+            .position(|c| c.full_name == "com.argon.vault.obf.a")
+            .unwrap();
+        let smart_dec = session.decompile_class_smart(0, obf_idx, true).unwrap();
+        let golden_helper = std::fs::read_to_string(
+            root.join("decompiled_out/src/main/java/com/argon/vault/obf/CryptoTokenHelper.java"),
+        )
+        .unwrap();
+        assert_eq!(
+            smart_dec.java.replace("\r\n", "\n").trim(),
+            golden_helper.replace("\r\n", "\n").trim()
         );
 
         // 2. MITRE ATT&CK Mobile
